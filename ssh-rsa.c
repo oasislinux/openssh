@@ -146,7 +146,7 @@ ssh_rsa_generate(struct sshkey *k, int bits)
 	privexp = br_rsa_compute_privexp_get_default();
 	if (br_rsa_keygen_get_default()(&rng, &rsa_sk->key,
 	    rsa_sk->data, &rsa_pk->key, rsa_pk->data, bits, 3) != 1 ||
-	    privexp(NULL, &rsa_sk->key, 3) >= sizeof(rsa_sk->d) ||
+	    privexp(NULL, &rsa_sk->key, 3) > sizeof(rsa_sk->d) ||
 	    (rsa_sk->dlen = privexp(rsa_sk->d, &rsa_sk->key, 3)) == 0) {
 		ret = SSH_ERR_LIBCRYPTO_ERROR;
 		goto out;
