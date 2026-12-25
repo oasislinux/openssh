@@ -655,7 +655,7 @@ sshkey_benchmarks(void)
 {
 	struct sshkey *k = NULL;
 
-#ifdef WITH_OPENSSL
+#ifdef WITH_BEARSSL
 	BENCH_START("generate RSA-1024");
 	TEST_START("generate KEY_RSA");
 	ASSERT_INT_EQ(sshkey_generate(KEY_RSA, 1024, &k), 0);
@@ -700,7 +700,7 @@ sshkey_benchmarks(void)
 	k = NULL;
 	TEST_DONE();
 	BENCH_FINISH("keys");
-#endif /* WITH_OPENSSL */
+#endif /* WITH_BEARSSL */
 
 	BENCH_START("generate ED25519");
 	TEST_START("generate KEY_ED25519");
@@ -720,7 +720,7 @@ sshkey_benchmarks(void)
 	TEST_DONE();
 	BENCH_FINISH("keys");
 
-#ifdef WITH_OPENSSL
+#ifdef WITH_BEARSSL
 	/* sign */
 	signature_benchmark("RSA-1024/SHA1", KEY_RSA, 1024, "ssh-rsa", 0);
 	signature_benchmark("RSA-1024/SHA256", KEY_RSA, 1024, "rsa-sha2-256", 0);
@@ -744,7 +744,7 @@ sshkey_benchmarks(void)
 	signature_benchmark("ECDSA-256", KEY_ECDSA, 256, NULL, 1);
 	signature_benchmark("ECDSA-384", KEY_ECDSA, 384, NULL, 1);
 	signature_benchmark("ECDSA-521", KEY_ECDSA, 521, NULL, 1);
-#endif /* WITH_OPENSSL */
+#endif /* WITH_BEARSSL */
 	signature_benchmark("ED25519", KEY_ED25519, 0, NULL, 1);
 	signature_benchmark("MLDSA44-ED25519", KEY_MLDSA44_ED25519, 0, NULL, 1);
 }

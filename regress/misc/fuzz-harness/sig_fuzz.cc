@@ -24,7 +24,7 @@ static struct sshkey *generate_or_die(int type, unsigned bits) {
 
 int LLVMFuzzerTestOneInput(const uint8_t* sig, size_t slen)
 {
-#ifdef WITH_OPENSSL
+#ifdef WITH_BEARSSL
   static struct sshkey *rsa = generate_or_die(KEY_RSA, 2048);
   static struct sshkey *ecdsa256 = generate_or_die(KEY_ECDSA, 256);
   static struct sshkey *ecdsa384 = generate_or_die(KEY_ECDSA, 384);
@@ -36,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* sig, size_t slen)
       "run away, I don’t know how it would all end";
   static const size_t dlen = strlen(data);
 
-#ifdef WITH_OPENSSL
+#ifdef WITH_BEARSSL
   sshkey_verify(rsa, sig, slen, (const u_char *)data, dlen, NULL, 0, &details);
   sshkey_sig_details_free(details);
   details = NULL;

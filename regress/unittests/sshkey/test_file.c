@@ -393,7 +393,7 @@ sshkey_file_tests(void)
 	sshkey_free(k1);
 
 #ifdef ENABLE_SK
-#if defined(WITH_OPENSSL)
+#if defined(WITH_BEARSSL)
 	TEST_START("parse ECDSA-SK from private");
 	buf = load_file("ecdsa_sk1");
 	ASSERT_INT_EQ(sshkey_parse_private_fileblob(buf, "", &k1, NULL), 0);

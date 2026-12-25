@@ -78,11 +78,6 @@ tests(void)
         log_init("test_sshsig", SYSLOG_LEVEL_DEBUG3, SYSLOG_FACILITY_AUTH, 1);
 #endif
 
-#ifdef WITH_OPENSSL
-	OpenSSL_add_all_algorithms();
-	OPENSSL_init_crypto(OPENSSL_INIT_LOAD_CRYPTO_STRINGS, NULL);
-#endif
-
 	TEST_START("load data");
 	msg = load_file("namespace");
 	namespace = sshbuf_dup_string(msg);
