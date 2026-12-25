@@ -295,7 +295,8 @@ sshkey_tests(void)
 	ASSERT_PTR_NE(k1, NULL);
 	ASSERT_PTR_EQ(k1->mldsa87_sk, NULL);
 	ASSERT_PTR_EQ(k1->mldsa87_pk, NULL);
-	ASSERT_PTR_EQ(k1->pkey, NULL);
+	ASSERT_PTR_EQ(k1->ecdsa_sk, NULL);
+	ASSERT_PTR_EQ(k1->ecdsa_pk, NULL);
 	sshkey_free(k1);
 	k1 = NULL;
 	TEST_DONE();
@@ -385,7 +386,8 @@ sshkey_tests(void)
 	ASSERT_INT_EQ(k1->type, KEY_MLDSA87_P384);
 	ASSERT_PTR_NE(k1->mldsa87_pk, NULL);
 	ASSERT_PTR_NE(k1->mldsa87_sk, NULL);
-	ASSERT_PTR_NE(k1->pkey, NULL);
+	ASSERT_PTR_NE(k1->ecdsa_pk, NULL);
+	ASSERT_PTR_NE(k1->ecdsa_sk, NULL);
 	sshkey_free(k1);
 	k1 = NULL;
 	TEST_DONE();
@@ -470,10 +472,8 @@ sshkey_tests(void)
 	ASSERT_INT_EQ(k1->type, KEY_MLDSA87_P384);
 	ASSERT_PTR_NE(k1->mldsa87_pk, NULL);
 	ASSERT_PTR_EQ(k1->mldsa87_sk, NULL);
-	ASSERT_PTR_NE(k1->pkey, NULL);
-	ASSERT_PTR_NE(EVP_PKEY_get0_EC_KEY(k1->pkey), NULL);
-	ASSERT_PTR_EQ(EC_KEY_get0_private_key(EVP_PKEY_get0_EC_KEY(k1->pkey)),
-	    NULL);
+	ASSERT_PTR_NE(k1->ecdsa_pk, NULL);
+	ASSERT_PTR_EQ(k1->ecdsa_sk, NULL);
 	TEST_DONE();
 
 	TEST_START("equal KEY_MLDSA87_P384/demoted KEY_MLDSA87_P384");

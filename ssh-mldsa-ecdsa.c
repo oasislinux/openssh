@@ -19,17 +19,14 @@
 
 #include "includes.h"
 
-#ifdef WITH_OPENSSL
+#ifdef WITH_BEARSSL
 
 #include <sys/types.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <openssl/bn.h>
-#include <openssl/ec.h>
-#include <openssl/ecdsa.h>
-#include <openssl/evp.h>
+#include <bearssl.h>
 
 #include "crypto_api.h"
 #include "sshbuf.h"
@@ -38,9 +35,13 @@
 #define SSHKEY_INTERNAL
 #include "sshkey.h"
 #include "log.h"
+#include "misc.h"
 
 #define COMPOSITE_LABEL			"COMPSIG-MLDSA87-ECDSA-P384-SHA512"
 #define SSH_MLDSA87_P384_ALG_NAME	"ssh-mldsa87-p384"
+
+/* Reuse some ECDSA internals */
+extern struct sshkey_impl_funcs sshkey_ecdsa_funcs;
 
 /* sshkey integration */
 
@@ -51,20 +52,18 @@ ssh_mldsa87_p384_cleanup(struct sshkey *k)
 	freezero(k->mldsa87_sk, MLDSA87_SEEDBYTES);
 	k->mldsa87_pk = NULL;
 	k->mldsa87_sk = NULL;
-	EVP_PKEY_free(k->pkey);
-	k->pkey = NULL;
+	sshkey_ecdsa_funcs.cleanup(k);
 }
 
 static int
 ssh_mldsa87_p384_equal(const struct sshkey *a, const struct sshkey *b)
 {
-	if (a->mldsa87_pk == NULL || b->mldsa87_pk == NULL ||
-	    a->pkey == NULL || b->pkey == NULL)
+	if (a->mldsa87_pk == NULL || b->mldsa87_pk == NULL)
 		return 0;
 	if (memcmp(a->mldsa87_pk, b->mldsa87_pk,
 	    MLDSA87_PUBLICKEYBYTES) != 0)
 		return 0;
-	if (EVP_PKEY_cmp(a->pkey, b->pkey) != 1)
+	if (!sshkey_ecdsa_funcs.equal(a, b))
 		return 0;
 	return 1;
 }
@@ -76,13 +75,14 @@ ssh_mldsa87_p384_serialize_public(const struct sshkey *key, struct sshbuf *b,
 	struct sshbuf *pkbuf = NULL;
 	int r;
 
-	if (key->mldsa87_pk == NULL || key->pkey == NULL)
+	if (key->mldsa87_pk == NULL || key->ecdsa_pk == NULL)
 		return SSH_ERR_INVALID_ARGUMENT;
 	if ((pkbuf = sshbuf_new()) == NULL)
 		return SSH_ERR_ALLOC_FAIL;
 	if ((r = sshbuf_put(pkbuf, key->mldsa87_pk,
 	    MLDSA87_PUBLICKEYBYTES)) != 0 ||
-	    (r = sshbuf_put_ec_pkey(pkbuf, key->pkey)) != 0 ||
+	    (r = sshbuf_put_ec_bytes(pkbuf, key->ecdsa_pk->key.q,
+	    key->ecdsa_pk->key.qlen)) != 0 ||
 	    (r = sshbuf_put_stringb(b, pkbuf)) != 0)
 		goto out;
 	r = 0;
@@ -96,13 +96,9 @@ ssh_mldsa87_p384_serialize_private(const struct sshkey *key, struct sshbuf *b,
     enum sshkey_serialize_rep opts)
 {
 	struct sshbuf *skbuf = NULL;
-	const EC_KEY *ec;
-	const BIGNUM *priv;
 	int r;
 
-	if (key->mldsa87_sk == NULL || key->pkey == NULL ||
-	    (ec = EVP_PKEY_get0_EC_KEY(key->pkey)) == NULL ||
-	    (priv = EC_KEY_get0_private_key(ec)) == NULL)
+	if (key->mldsa87_sk == NULL || key->ecdsa_sk == NULL)
 		return SSH_ERR_INVALID_ARGUMENT;
 	if (!sshkey_is_cert(key)) {
 		if ((r = ssh_mldsa87_p384_serialize_public(key,
@@ -113,7 +109,8 @@ ssh_mldsa87_p384_serialize_private(const struct sshkey *key, struct sshbuf *b,
 		return SSH_ERR_ALLOC_FAIL;
 	if ((r = sshbuf_put(skbuf, key->mldsa87_sk,
 	    MLDSA87_SEEDBYTES)) != 0 ||
-	    (r = sshbuf_put_bignum2(skbuf, priv)) != 0 ||
+	    (r = sshbuf_put_bignum2_bytes(skbuf, key->ecdsa_sk->key.x,
+	    key->ecdsa_sk->key.xlen)) != 0 ||
 	    (r = sshbuf_put_stringb(b, skbuf)) != 0)
 		goto out;
 	r = 0;
@@ -128,8 +125,9 @@ ssh_mldsa87_p384_deserialize_public(const char *ktype, struct sshbuf *b,
 {
 	struct sshbuf *pkbuf = NULL;
 	u_char *mldsa_pk = NULL;
-	EC_KEY *ec = NULL;
-	EVP_PKEY *pkey = NULL;
+	struct sshkey_ecdsa_pk *ecdsa_pk = NULL;
+	const u_char *ecdsa_q;
+	size_t ecdsa_qlen;
 	int r;
 
 	if ((r = sshbuf_froms(b, &pkbuf)) != 0)
@@ -138,49 +136,44 @@ ssh_mldsa87_p384_deserialize_public(const char *ktype, struct sshbuf *b,
 		r = SSH_ERR_INVALID_FORMAT;
 		goto out;
 	}
-	if ((mldsa_pk = malloc(MLDSA87_PUBLICKEYBYTES)) == NULL) {
+	if ((mldsa_pk = malloc(MLDSA87_PUBLICKEYBYTES)) == NULL ||
+	    (ecdsa_pk = calloc(1, sizeof(*ecdsa_pk))) == NULL) {
 		r = SSH_ERR_ALLOC_FAIL;
 		goto out;
 	}
 	memcpy(mldsa_pk, sshbuf_ptr(pkbuf), MLDSA87_PUBLICKEYBYTES);
-	if ((r = sshbuf_consume(pkbuf, MLDSA87_PUBLICKEYBYTES)) != 0)
-		goto out;
-	if ((ec = EC_KEY_new_by_curve_name(NID_secp384r1)) == NULL) {
-		r = SSH_ERR_ALLOC_FAIL;
-		goto out;
-	}
-	if ((r = sshbuf_get_eckey(pkbuf, ec)) != 0)
+	if ((r = sshbuf_consume(pkbuf, MLDSA87_PUBLICKEYBYTES)) != 0 ||
+	    (r = sshbuf_get_ec_bytes_direct(pkbuf, &ecdsa_q, &ecdsa_qlen)) != 0)
 		goto out;
 	if (sshbuf_len(pkbuf) != 0) {
 		r = SSH_ERR_INVALID_FORMAT;
 		goto out;
 	}
-	if (sshkey_ec_validate_public(EC_KEY_get0_group(ec),
-	    EC_KEY_get0_public_key(ec)) != 0) {
-		r = SSH_ERR_KEY_INVALID_EC_VALUE;
-		goto out;
-	}
-	if ((pkey = EVP_PKEY_new()) == NULL) {
-		r = SSH_ERR_ALLOC_FAIL;
-		goto out;
-	}
-	if (EVP_PKEY_set1_EC_KEY(pkey, ec) != 1) {
+	if (ecdsa_qlen > sizeof(ecdsa_pk->data)) {
 		r = SSH_ERR_LIBCRYPTO_ERROR;
+		goto out;
+	}
+	ecdsa_pk->key.curve = BR_EC_secp384r1;
+	ecdsa_pk->key.q = ecdsa_pk->data;
+	ecdsa_pk->key.qlen = ecdsa_qlen;
+	memcpy(ecdsa_pk->key.q, ecdsa_q, ecdsa_qlen);
+	if (sshkey_ec_validate_public(ecdsa_pk->key.curve, ecdsa_q,
+	    ecdsa_qlen) != 0) {
+		r = SSH_ERR_KEY_INVALID_EC_VALUE;
 		goto out;
 	}
 	freezero(key->mldsa87_pk, MLDSA87_PUBLICKEYBYTES);
 	key->mldsa87_pk = mldsa_pk;
 	mldsa_pk = NULL;
-	EVP_PKEY_free(key->pkey);
-	key->pkey = pkey;
-	pkey = NULL;
+	freezero(key->ecdsa_pk, sizeof(*key->ecdsa_pk));
+	key->ecdsa_pk = ecdsa_pk;
+	ecdsa_pk = NULL;
 	/* success */
 	r = 0;
  out:
 	sshbuf_free(pkbuf);
 	freezero(mldsa_pk, MLDSA87_PUBLICKEYBYTES);
-	EC_KEY_free(ec);
-	EVP_PKEY_free(pkey);
+	freezero(ecdsa_pk, sizeof(*ecdsa_pk));
 	return r;
 }
 
@@ -190,8 +183,9 @@ ssh_mldsa87_p384_deserialize_private(const char *ktype, struct sshbuf *b,
 {
 	struct sshbuf *skbuf = NULL;
 	u_char *mldsa_sk = NULL;
-	BIGNUM *exponent = NULL;
-	EC_KEY *ec = NULL;
+	struct sshkey_ecdsa_sk *ecdsa_sk = NULL;
+	const u_char *ecdsa_x;
+	size_t ecdsa_xlen;
 	int r;
 
 	if (!sshkey_is_cert(key)) {
@@ -211,36 +205,39 @@ ssh_mldsa87_p384_deserialize_private(const char *ktype, struct sshbuf *b,
 	}
 	memcpy(mldsa_sk, sshbuf_ptr(skbuf), MLDSA87_SEEDBYTES);
 	if ((r = sshbuf_consume(skbuf, MLDSA87_SEEDBYTES)) != 0 ||
-	    (r = sshbuf_get_bignum2(skbuf, &exponent)) != 0)
+	    (r = sshbuf_get_bignum2_bytes_direct(skbuf, &ecdsa_x,
+	    &ecdsa_xlen)) != 0)
 		goto out;
 	if (sshbuf_len(skbuf) != 0) {
 		r = SSH_ERR_INVALID_FORMAT;
 		goto out;
 	}
-	if ((ec = EVP_PKEY_get1_EC_KEY(key->pkey)) == NULL) {
+	if ((ecdsa_sk = calloc(1, sizeof(*ecdsa_sk))) == NULL) {
+		r = SSH_ERR_ALLOC_FAIL;
+		goto out;
+	}
+	if (ecdsa_xlen > sizeof(ecdsa_sk->data)) {
 		r = SSH_ERR_LIBCRYPTO_ERROR;
 		goto out;
 	}
-	if (EC_KEY_set_private_key(ec, exponent) != 1) {
-		r = SSH_ERR_LIBCRYPTO_ERROR;
+	ecdsa_sk->key.curve = key->ecdsa_pk->key.curve;
+	ecdsa_sk->key.x = ecdsa_sk->data;
+	ecdsa_sk->key.xlen = ecdsa_xlen;
+	memcpy(ecdsa_sk->key.x, ecdsa_x, ecdsa_xlen);
+	if ((r = sshkey_ec_validate_private(ecdsa_sk->key.curve,
+	    ecdsa_sk->key.x, ecdsa_sk->key.xlen)) != 0)
 		goto out;
-	}
-	if ((r = sshkey_ec_validate_private(ec)) != 0)
-		goto out;
-	if (EVP_PKEY_set1_EC_KEY(key->pkey, ec) != 1) {
-		r = SSH_ERR_LIBCRYPTO_ERROR;
-		goto out;
-	}
 	freezero(key->mldsa87_sk, MLDSA87_SEEDBYTES);
 	key->mldsa87_sk = mldsa_sk;
 	mldsa_sk = NULL; /* transferred */
+	key->ecdsa_sk = ecdsa_sk;
+	ecdsa_sk = NULL; /* transferred */
 	/* success */
 	r = 0;
  out:
 	sshbuf_free(skbuf);
 	freezero(mldsa_sk, MLDSA87_SEEDBYTES);
-	BN_clear_free(exponent);
-	EC_KEY_free(ec);
+	freezero(ecdsa_sk, sizeof(*ecdsa_sk));
 	return r;
 }
 
@@ -248,8 +245,9 @@ static int
 ssh_mldsa87_p384_generate(struct sshkey *k, int bits)
 {
 	uint8_t mldsa_sk_expanded[MLDSA87_SECRETKEYBYTES];
-	EC_KEY *ec = NULL;
-	EVP_PKEY *pkey = NULL;
+	struct sshkey_ecdsa_pk *ecdsa_pk = NULL;
+	struct sshkey_ecdsa_sk *ecdsa_sk = NULL;
+	const br_prng_class *rng = &arc4random_prng;
 	int r = SSH_ERR_INTERNAL_ERROR;
 
 	ssh_mldsa87_p384_cleanup(k);
@@ -265,23 +263,27 @@ ssh_mldsa87_p384_generate(struct sshkey *k, int bits)
 		goto out;
 	}
 
-	if ((ec = EC_KEY_new_by_curve_name(NID_secp384r1)) == NULL ||
-	    (pkey = EVP_PKEY_new()) == NULL) {
+	if ((ecdsa_pk = calloc(1, sizeof(*ecdsa_pk))) == NULL ||
+	    (ecdsa_sk = calloc(1, sizeof(*ecdsa_sk))) == NULL) {
 		r = SSH_ERR_ALLOC_FAIL;
 		goto out;
 	}
-	if (EC_KEY_generate_key(ec) != 1 ||
-	    EVP_PKEY_set1_EC_KEY(pkey, ec) != 1) {
+	if (br_ec_keygen(&rng, br_ec_get_default(), &ecdsa_sk->key,
+	    ecdsa_sk->data, BR_EC_secp384r1) == 0 ||
+	    br_ec_compute_pub(br_ec_get_default(), &ecdsa_pk->key,
+	    ecdsa_pk->data, &ecdsa_sk->key) == 0) {
 		r = SSH_ERR_LIBCRYPTO_ERROR;
 		goto out;
 	}
-	k->pkey = pkey;
-	pkey = NULL;
+	k->ecdsa_pk = ecdsa_pk;
+	ecdsa_pk = NULL;
+	k->ecdsa_sk = ecdsa_sk;
+	ecdsa_sk = NULL;
 	r = 0;
  out:
 	explicit_bzero(mldsa_sk_expanded, sizeof(mldsa_sk_expanded));
-	EC_KEY_free(ec);
-	EVP_PKEY_free(pkey);
+	freezero(ecdsa_pk, sizeof(*ecdsa_pk));
+	freezero(ecdsa_sk, sizeof(*ecdsa_sk));
 	if (r != 0)
 		ssh_mldsa87_p384_cleanup(k);
 	return r;
@@ -290,36 +292,28 @@ ssh_mldsa87_p384_generate(struct sshkey *k, int bits)
 static int
 ssh_mldsa87_p384_copy_public(const struct sshkey *from, struct sshkey *to)
 {
-	const EC_KEY *ec_from;
-	EC_KEY *ec_to = NULL;
-	EVP_PKEY *pkey = NULL;
+	struct sshkey_ecdsa_pk *ecdsa_pk = NULL;
 	int r = SSH_ERR_INTERNAL_ERROR;
 
-	if (from->mldsa87_pk == NULL || from->pkey == NULL)
+	if (from->mldsa87_pk == NULL || from->ecdsa_pk == NULL)
 		return SSH_ERR_INVALID_ARGUMENT;
-	if ((ec_from = EVP_PKEY_get0_EC_KEY(from->pkey)) == NULL)
-		return SSH_ERR_LIBCRYPTO_ERROR;
 
 	ssh_mldsa87_p384_cleanup(to);
 	if ((to->mldsa87_pk = malloc(MLDSA87_PUBLICKEYBYTES)) == NULL ||
-	    (ec_to = EC_KEY_new_by_curve_name(NID_secp384r1)) == NULL ||
-	    (pkey = EVP_PKEY_new()) == NULL) {
+	    (ecdsa_pk = malloc(sizeof(*ecdsa_pk))) == NULL) {
 		r = SSH_ERR_ALLOC_FAIL;
 		goto out;
 	}
 	memcpy(to->mldsa87_pk, from->mldsa87_pk, MLDSA87_PUBLICKEYBYTES);
-	if (EC_KEY_set_public_key(ec_to,
-	    EC_KEY_get0_public_key(ec_from)) != 1 ||
-	    EVP_PKEY_set1_EC_KEY(pkey, ec_to) != 1) {
-		r = SSH_ERR_LIBCRYPTO_ERROR;
-		goto out;
-	}
-	to->pkey = pkey;
-	pkey = NULL;
+	ecdsa_pk->key.curve = from->ecdsa_pk->key.curve;
+	ecdsa_pk->key.q = ecdsa_pk->data;
+	ecdsa_pk->key.qlen = from->ecdsa_pk->key.qlen;
+	memcpy(ecdsa_pk->key.q, from->ecdsa_pk->key.q, from->ecdsa_pk->key.qlen);
+	to->ecdsa_pk = ecdsa_pk;
+	ecdsa_pk = NULL;
 	r = 0;
  out:
-	EC_KEY_free(ec_to);
-	EVP_PKEY_free(pkey);
+	freezero(ecdsa_pk, sizeof(*ecdsa_pk));
 	if (r != 0)
 		ssh_mldsa87_p384_cleanup(to);
 	return r;
@@ -336,11 +330,9 @@ ssh_mldsa87_p384_sign(struct sshkey *key,
 	uint8_t mldsa_sk[MLDSA87_SECRETKEYBYTES];
 	uint8_t mldsa_pk_dummy[MLDSA87_PUBLICKEYBYTES];
 	uint8_t mldsa_sig[MLDSA87_SIGBYTES];
-	ECDSA_SIG *esig = NULL;
-	u_char *ecdsa_sig = NULL;
-	const u_char *psig;
-	size_t ecdsa_sig_len = 0;
-	const BIGNUM *sig_r, *sig_s;
+	u_char digest[br_sha384_SIZE];
+	u_char rawsig[96];
+	size_t rslen;
 	struct sshbuf *b = NULL, *csig = NULL;
 	int r = SSH_ERR_INTERNAL_ERROR;
 
@@ -351,7 +343,7 @@ ssh_mldsa87_p384_sign(struct sshkey *key,
 
 	if (key == NULL ||
 	    sshkey_type_plain(key->type) != KEY_MLDSA87_P384 ||
-	    key->mldsa87_sk == NULL || key->pkey == NULL)
+	    key->mldsa87_sk == NULL || key->ecdsa_sk == NULL)
 		return SSH_ERR_INVALID_ARGUMENT;
 
 	if ((r = ssh_mldsa_composite_m_prime(&m_prime, &m_prime_len,
@@ -372,23 +364,24 @@ ssh_mldsa87_p384_sign(struct sshkey *key,
 	}
 
 	/* Sign with ECDSA-P384 (SHA-384) */
-	if ((r = sshkey_pkey_digest_sign(key->pkey, SSH_DIGEST_SHA384,
-	    &ecdsa_sig, &ecdsa_sig_len, m_prime, m_prime_len)) != 0)
+	if ((r = ssh_digest_memory(SSH_DIGEST_SHA384, m_prime, m_prime_len,
+	    digest, sizeof(digest))) != 0)
 		goto out;
-	psig = ecdsa_sig;
-	if ((esig = d2i_ECDSA_SIG(NULL, &psig, ecdsa_sig_len)) == NULL) {
+	if ((rslen = br_ecdsa_sign_raw_get_default()(br_ec_get_default(),
+	    &br_sha384_vtable, digest, &key->ecdsa_sk->key, rawsig)) == 0 ||
+	    rslen % 2 != 0) {
 		r = SSH_ERR_LIBCRYPTO_ERROR;
 		goto out;
 	}
-	ECDSA_SIG_get0(esig, &sig_r, &sig_s);
 
 	if ((csig = sshbuf_new()) == NULL || (b = sshbuf_new()) == NULL) {
 		r = SSH_ERR_ALLOC_FAIL;
 		goto out;
 	}
 	if ((r = sshbuf_put(csig, mldsa_sig, sizeof(mldsa_sig))) != 0 ||
-	    (r = sshbuf_put_bignum2(csig, sig_r)) != 0 ||
-	    (r = sshbuf_put_bignum2(csig, sig_s)) != 0)
+	    (r = sshbuf_put_bignum2_bytes(csig, rawsig, rslen / 2)) != 0 ||
+	    (r = sshbuf_put_bignum2_bytes(csig, rawsig + rslen / 2,
+	    rslen / 2)) != 0)
 		goto out;
 	if ((r = sshbuf_put_cstring(b, SSH_MLDSA87_P384_ALG_NAME)) != 0 ||
 	    (r = sshbuf_put_stringb(b, csig)) != 0)
@@ -408,8 +401,8 @@ ssh_mldsa87_p384_sign(struct sshkey *key,
 	free(m_prime);
 	explicit_bzero(mldsa_sk, sizeof(mldsa_sk));
 	explicit_bzero(mldsa_sig, sizeof(mldsa_sig));
-	freezero(ecdsa_sig, ecdsa_sig_len);
-	ECDSA_SIG_free(esig);
+	explicit_bzero(digest, sizeof(digest));
+	explicit_bzero(rawsig, sizeof(rawsig));
 	sshbuf_free(csig);
 	sshbuf_free(b);
 	return r;
@@ -423,17 +416,18 @@ ssh_mldsa87_p384_verify(const struct sshkey *key,
 	struct sshbuf *b = NULL, *sigbuf = NULL;
 	char *ktype = NULL;
 	const u_char *mldsa_sig;
-	BIGNUM *sig_r = NULL, *sig_s = NULL;
-	ECDSA_SIG *esig = NULL;
-	u_char *sigb = NULL, *cp;
-	int derlen = 0;
+	const u_char *sig_r, *sig_s;
+	size_t sig_rlen, sig_slen;
+	u_char rawsig[96];
+	u_char digest[br_sha384_SIZE];
+	size_t rslen;
 	uint8_t *m_prime = NULL;
 	size_t m_prime_len = 0;
 	int r = SSH_ERR_INTERNAL_ERROR;
 
 	if (key == NULL ||
 	    sshkey_type_plain(key->type) != KEY_MLDSA87_P384 ||
-	    key->mldsa87_pk == NULL || key->pkey == NULL ||
+	    key->mldsa87_pk == NULL || key->ecdsa_pk == NULL ||
 	    sig == NULL || siglen == 0)
 		return SSH_ERR_INVALID_ARGUMENT;
 
@@ -457,9 +451,15 @@ ssh_mldsa87_p384_verify(const struct sshkey *key,
 	}
 	mldsa_sig = sshbuf_ptr(sigbuf);
 	if ((r = sshbuf_consume(sigbuf, MLDSA87_SIGBYTES)) != 0 ||
-	    (r = sshbuf_get_bignum2(sigbuf, &sig_r)) != 0 ||
-	    (r = sshbuf_get_bignum2(sigbuf, &sig_s)) != 0)
+	    (r = sshbuf_get_bignum2_bytes_direct(sigbuf, &sig_r,
+	    &sig_rlen)) != 0 ||
+	    (r = sshbuf_get_bignum2_bytes_direct(sigbuf, &sig_s,
+	    &sig_slen)) != 0)
 		goto out;
+	if (sig_rlen > sizeof(rawsig) / 2 || sig_slen > sizeof(rawsig) / 2) {
+		r = SSH_ERR_INVALID_FORMAT;
+		goto out;
+	}
 	if (sshbuf_len(sigbuf) != 0) {
 		r = SSH_ERR_UNEXPECTED_TRAILING_DATA;
 		goto out;
@@ -478,41 +478,25 @@ ssh_mldsa87_p384_verify(const struct sshkey *key,
 	}
 
 	/* Verify ECDSA-P384 (SHA-384) */
-	if ((esig = ECDSA_SIG_new()) == NULL) {
-		r = SSH_ERR_ALLOC_FAIL;
+	rslen = MAXIMUM(sig_rlen, sig_slen) * 2;
+	memset(rawsig, 0, rslen / 2 - sig_rlen);
+	memcpy(rawsig + (rslen / 2 - sig_rlen), sig_r, sig_rlen);
+	memset(rawsig + rslen / 2, 0, rslen / 2 - sig_slen);
+	memcpy(rawsig + (rslen - sig_slen), sig_s, sig_slen);
+	if ((r = ssh_digest_memory(SSH_DIGEST_SHA384, m_prime, m_prime_len,
+	    digest, sizeof(digest))) != 0)
+		goto out;
+	if (br_ecdsa_vrfy_raw_get_default()(br_ec_get_default(), digest,
+	    sizeof(digest), &key->ecdsa_pk->key, rawsig, rslen) != 1) {
+		r = SSH_ERR_SIGNATURE_INVALID;
 		goto out;
 	}
-	if (!ECDSA_SIG_set0(esig, sig_r, sig_s)) {
-		r = SSH_ERR_LIBCRYPTO_ERROR;
-		goto out;
-	}
-	sig_r = sig_s = NULL; /* transferred */
-
-	if ((derlen = i2d_ECDSA_SIG(esig, NULL)) <= 0) {
-		derlen = 0;
-		r = SSH_ERR_LIBCRYPTO_ERROR;
-		goto out;
-	}
-	if ((sigb = calloc(1, derlen)) == NULL) {
-		r = SSH_ERR_ALLOC_FAIL;
-		goto out;
-	}
-	cp = sigb; /* ASN1_item_i2d increments the pointer past the object */
-	if (i2d_ECDSA_SIG(esig, &cp) != derlen) {
-		r = SSH_ERR_LIBCRYPTO_ERROR;
-		goto out;
-	}
-	if ((r = sshkey_pkey_digest_verify(key->pkey, SSH_DIGEST_SHA384,
-	    m_prime, m_prime_len, sigb, derlen)) != 0)
-		goto out;
 
 	r = 0;
  out:
 	free(m_prime);
-	freezero(sigb, derlen);
-	ECDSA_SIG_free(esig);
-	BN_clear_free(sig_r);
-	BN_clear_free(sig_s);
+	explicit_bzero(digest, sizeof(digest));
+	explicit_bzero(rawsig, sizeof(rawsig));
 	sshbuf_free(sigbuf);
 	sshbuf_free(b);
 	free(ktype);
@@ -558,4 +542,4 @@ const struct sshkey_impl sshkey_mldsa87_p384_cert_impl = {
 	/* .funcs = */		&sshkey_mldsa87_p384_funcs,
 };
 
-#endif /* WITH_OPENSSL */
+#endif /* WITH_BEARSSL */
