@@ -41,6 +41,8 @@ rsa_bitlen(const u_char *n, size_t nlen)
 	int bitlen;
 	u_char x;
 
+	if (nlen == 0)
+		return 0;
 	bitlen = (nlen - 1) * 8;
 	for (x = n[0]; x > 0; x >>= 1)
 		++bitlen;
