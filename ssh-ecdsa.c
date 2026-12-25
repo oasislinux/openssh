@@ -212,7 +212,7 @@ ssh_ecdsa_deserialize_public(const char *ktype, struct sshbuf *b,
 	/* XXX */
 #endif
  out:
-	freezero(ecdsa_pk, sizeof(*key->ecdsa_pk));
+	freezero(ecdsa_pk, sizeof(*ecdsa_pk));
 	free(curve);
 	return r;
 }
