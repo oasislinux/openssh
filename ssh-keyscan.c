@@ -18,10 +18,6 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#ifdef WITH_OPENSSL
-#include <openssl/bn.h>
-#endif
-
 #include <errno.h>
 #include <limits.h>
 #include <netdb.h>
