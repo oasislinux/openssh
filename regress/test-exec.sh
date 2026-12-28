@@ -79,6 +79,14 @@ if test "x${EGREP}" != "x"; then
 }
 fi
 
+# Likewise with fgrep.
+if test "x${FGREP}" != "x"; then
+	fgrep ()
+{
+	 ${FGREP} "$@"
+}
+fi
+
 # Likewise with awk.
 if test "x${AWK}" != "x" && test "x${AWK}" != "xawk"; then
 	awk ()

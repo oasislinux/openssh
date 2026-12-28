@@ -828,6 +828,7 @@ interop-tests t-exec file-tests extra-tests: regress-prep regress-binaries $(TAR
 	cd $(srcdir)/regress || exit $$?; \
 	AWK='@AWK@' \
 	EGREP='@EGREP@' \
+	FGREP='@FGREP@' \
 	OPENSSL_BIN='@OPENSSL_BIN@' \
 	$(MAKE) \
 		.CURDIR="$(abs_top_srcdir)/regress" \
