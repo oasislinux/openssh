@@ -232,12 +232,7 @@ if [ "${INSTALL_HARDENED_MALLOC}" = "yes" ]; then
 fi
 
 if [ ! -z "${INSTALL_BEARSSL}" ]; then
-    (cd ${HOME} && rm -rf bearssl
-     git clone -b "${INSTALL_BEARSSL}" https://bearssl.org/git/BearSSL bearssl &&
-     cd bearssl && make -j2 &&
-     $SUDO mkdir -p /opt/bearssl/include /opt/bearssl/lib
-     $SUDO cp build/libbearssl.a /opt/bearssl/lib &&
-     $SUDO cp inc/*.h /opt/bearssl/include)
+	.github/install_bearssl.sh "${INSTALL_BEARSSL}" /opt/bearssl
 fi
 
 if [ ! -z "${INSTALL_LIBFIDO2}" ]; then
