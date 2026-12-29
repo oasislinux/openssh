@@ -24,8 +24,6 @@
 
 #include "includes.h"
 
-#ifndef OPENSSL_HAS_ED25519
-
 #include <sys/types.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -37,9 +35,9 @@
 #define ACQUIRE_FENCE (void)0
 #define COMPILER_ASSERT(x) (void)sizeof(char[(x) ? 1 : -1])
 
-#ifdef WITH_OPENSSL
-# include <openssl/sha.h>
-typedef SHA512_CTX crypto_hash_sha512_state;
+#ifdef WITH_BEARSSL
+# include <bearssl.h>
+typedef br_sha512_context crypto_hash_sha512_state;
 #else
 typedef SHA2_CTX crypto_hash_sha512_state;
 #endif
@@ -47,8 +45,8 @@ typedef SHA2_CTX crypto_hash_sha512_state;
 static int
 crypto_hash_sha512_init(crypto_hash_sha512_state *state)
 {
-#ifdef WITH_OPENSSL
-	SHA512_Init(state);
+#ifdef WITH_BEARSSL
+	br_sha512_init(state);
 #else
 	SHA512Init(state);
 #endif
@@ -59,8 +57,8 @@ static int
 crypto_hash_sha512_update(crypto_hash_sha512_state *state,
     const unsigned char *in, unsigned long long inlen)
 {
-#ifdef WITH_OPENSSL
-	SHA512_Update(state, in, inlen);
+#ifdef WITH_BEARSSL
+	br_sha512_update(state, in, inlen);
 #else
 	SHA512Update(state, in, inlen);
 #endif
@@ -70,8 +68,8 @@ crypto_hash_sha512_update(crypto_hash_sha512_state *state,
 static int
 crypto_hash_sha512_final(crypto_hash_sha512_state *state, unsigned char *out)
 {
-#ifdef WITH_OPENSSL
-	SHA512_Final(out, state);
+#ifdef WITH_BEARSSL
+	br_sha512_out(state, out);
 #else
 	SHA512Final(out, state);
 #endif
@@ -4674,6 +4672,3 @@ crypto_sign_ed25519_verify_detached(const unsigned char *sig,
 {
     return _crypto_sign_ed25519_verify_detached(sig, m, mlen, pk, 0);
 }
-
-
-#endif /* OPENSSL_HAS_ED25519 */
