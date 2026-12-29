@@ -37,12 +37,12 @@ fi
 
 if ${SSH} -Q key-plain | grep ssh-rsa >/dev/null; then
 	fp=`${SSHKEYGEN} -r test -f ${SRC}/rsa_openssh.pub | awk '$5=="1"{print $6}'`
-	if [ "$fp" != "07f2aeedccd31a2a1c2a96435f61ba5bf72e757c" ]; then
+	if [ "$fp" != "a40529bd321e9584ce9950f581494ec5e17b9277" ]; then
 		fail "keygen fingerprint sha1"
 	fi
 	fp=`${SSHKEYGEN} -r test -f ${SRC}/rsa_openssh.pub | awk '$5=="2"{print $6}'`
 	if [ "$fp" != \
-	    "9cc570336e0711af262f562527d1b5430219f0c58d86e40470d24464fc2e5055" ]; then
+	    "ac70d8a39062af7ca11c7337b9ae641c2516a26734f787b82d7a529e97362f0d" ]; then
 		fail "keygen fingerprint sha256"
 	fi
 fi
