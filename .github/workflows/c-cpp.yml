@@ -1,5 +1,3 @@
-name: CI
-
 # For testing, you can set variables in your repo (Repo -> Settings ->
 # Security -> Actions -> Variables) to restrict the tests that are run.
 # The supported variables are:
@@ -11,6 +9,8 @@ name: CI
 # LTESTS: Override the set of tests run.
 # TEST_SSH_TRACE: Set to yes for additional regress output.
 
+name: CI
+permissions: read-all
 on:
   push:
     paths: [ '**.c', '**.h', '**.m4', '**.sh', '**/Makefile.in', 'configure.ac', 'regress/Makefile', '.github/configs', '.github/*.sh', '.github/workflows/c-cpp.yml' ]
@@ -32,7 +32,6 @@ jobs:
           - ubuntu-22.04-arm
           - ubuntu-24.04-arm
           - ubuntu-26.04-arm
-          - macos-14
           - macos-15
           - macos-15-intel
           - macos-26
@@ -71,18 +70,19 @@ jobs:
           # - { target: ubuntu-22.04, config: valgrind-pam-1 }
           - { target: ubuntu-22.04, config: valgrind-unit }
           - { target: ubuntu-22.04, config: without-bearssl }
-          - { target: ubuntu-latest, config: gcc-14 }
-          - { target: ubuntu-latest, config: clang-15 }
-          - { target: ubuntu-latest, config: clang-19 }
+          - { target: ubuntu-24.04, config: gcc-14 }
+          - { target: ubuntu-24.04, config: clang-15 }
+          - { target: ubuntu-26.04, config: clang-17 }
+          - { target: ubuntu-26.04, config: clang-19 }
+          - { target: ubuntu-26.04, config: clang-22 }
           - { target: ubuntu-latest, config: bearssl-head }
           - { target: ubuntu-latest, config: dropbear-versions }
           - { target: ubuntu-latest, config: putty-versions }
           - { target: ubuntu-latest, config: zlib-develop }
-          - { target: ubuntu-latest, config: tcmalloc }
-          - { target: ubuntu-latest, config: musl }
+          - { target: ubuntu-24.04,  config: tcmalloc }
+          - { target: ubuntu-24.04,  config: musl }
           - { target: ubuntu-22.04-arm, config: kitchensink }
           - { target: ubuntu-24.04-arm, config: kitchensink }
-          - { target: macos-14, config: pam }
           - { target: macos-15, config: pam }
           - { target: macos-26, config: pam }
           - { target: xcode-27, config: pam }
@@ -147,4 +147,6 @@ jobs:
         path: |
           config.h
           config.log
+          Makefile
+          openbsd-compat/Makefile
           regress/

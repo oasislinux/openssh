@@ -1,4 +1,4 @@
-/* $OpenBSD: ssh-rsa.c,v 1.84 2026/02/14 00:18:34 jsg Exp $ */
+/* $OpenBSD: ssh-rsa.c,v 1.87 2026/12/17 05:54:47 djm Exp $ */
 /*
  * Copyright (c) 2000, 2003 Markus Friedl <markus@openbsd.org>
  *
@@ -183,6 +183,15 @@ ssh_rsa_copy_public(const struct sshkey *from, struct sshkey *to)
 }
 
 static int
+ssh_rsa_check_modulus_exponent(size_t nlen, size_t elen)
+{
+	/* Same limit on the public exponent as libcrypto's public key ops */
+	if (nlen > 384 && elen > 8)
+		return SSH_ERR_INVALID_FORMAT;
+	return 0;
+}
+
+static int
 ssh_rsa_deserialize_public(const char *ktype, struct sshbuf *b,
     struct sshkey *key)
 {
@@ -194,7 +203,8 @@ ssh_rsa_deserialize_public(const char *ktype, struct sshbuf *b,
 	if ((rsa_pk = calloc(1, sizeof(*rsa_pk))) == NULL)
 		return SSH_ERR_ALLOC_FAIL;
 	if (sshbuf_get_bignum2_bytes_direct(b, &rsa_e, &rsa_elen) != 0 ||
-	    sshbuf_get_bignum2_bytes_direct(b, &rsa_n, &rsa_nlen) != 0) {
+	    sshbuf_get_bignum2_bytes_direct(b, &rsa_n, &rsa_nlen) != 0 ||
+	    ssh_rsa_check_modulus_exponent(rsa_nlen, rsa_elen) != 0) {
 		ret = SSH_ERR_INVALID_FORMAT;
 		goto out;
 	}
@@ -236,11 +246,18 @@ ssh_rsa_deserialize_private(const char *ktype, struct sshbuf *b,
 	struct sshkey_rsa_sk *rsa_sk = NULL;
 	const u_char *rsa_n, *rsa_e, *rsa_d, *rsa_iq, *rsa_p, *rsa_q;
 	size_t rsa_nlen, rsa_elen, rsa_dlen, rsa_iqlen, rsa_plen, rsa_qlen;
+	u_char pq[sizeof(rsa_pk->data)];
+	size_t pqlen;
 
 	if (sshkey_is_cert(key)) {
 		/* sshkey_private_deserialize already has pubkey from cert */
 		rsa_pk = key->rsa_pk;
 		key->rsa_pk = NULL;
+
+		rsa_n = rsa_pk->key.n;
+		rsa_nlen = rsa_pk->key.nlen;
+		rsa_e = rsa_pk->key.e;
+		rsa_elen = rsa_pk->key.elen;
 	} else {
 		if ((rsa_pk = calloc(1, sizeof(*rsa_pk))) == NULL) {
 			r = SSH_ERR_ALLOC_FAIL;
@@ -301,7 +318,25 @@ ssh_rsa_deserialize_private(const char *ktype, struct sshbuf *b,
 	rsa_sk->key.qlen = rsa_qlen;
 	memcpy(rsa_sk->key.q, rsa_q, rsa_qlen);
 
-	if ((r = ssh_rsa_complete_crt_parameters(rsa_sk, rsa_sk->key.q +
+	/*
+	 * BearSSL doesn't check that the private values belong to the
+	 * modulus, but the cost of using the key is determined by their
+	 * size, so check them here before they can be used to sign.
+	 */
+	pqlen = br_rsa_compute_modulus_get_default()(pq, &rsa_sk->key);
+	if (pqlen != rsa_nlen ||
+	    timingsafe_bcmp(pq, rsa_n, rsa_nlen) != 0 ||
+	    rsa_dlen > rsa_nlen ||
+	    (rsa_dlen == rsa_nlen && memcmp(rsa_d, rsa_n, rsa_nlen) >= 0) ||
+	    rsa_iqlen > rsa_plen ||
+	    (rsa_iqlen == rsa_plen && memcmp(rsa_iq, rsa_p, rsa_plen) >= 0) ||
+	    rsa_elen > rsa_nlen ||
+	    (rsa_elen == rsa_nlen && memcmp(rsa_e, rsa_n, rsa_nlen) >= 0)) {
+		r = SSH_ERR_INVALID_FORMAT;
+		goto out;
+	}
+	if ((r = ssh_rsa_check_modulus_exponent(rsa_nlen, rsa_elen)) != 0 ||
+	    (r = ssh_rsa_complete_crt_parameters(rsa_sk, rsa_sk->key.q +
 	    rsa_sk->key.qlen, sizeof(rsa_sk->data) -
 	    (rsa_iqlen + rsa_plen + rsa_qlen))) != 0)
 		goto out;

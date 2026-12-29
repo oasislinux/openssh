@@ -108,7 +108,7 @@ done
 echo "Setting up for '$TARGETS'"
 for TARGET in $TARGETS; do
     case $TARGET in
-    default|without-zlib|c89)
+    default|without-zlib|c89|asr|libasr)
 	# nothing to do
 	;;
     clang-sanitize*)
@@ -232,7 +232,7 @@ if [ "${INSTALL_HARDENED_MALLOC}" = "yes" ]; then
 fi
 
 if [ ! -z "${INSTALL_BEARSSL}" ]; then
-    (cd ${HOME} &&
+    (cd ${HOME} && rm -rf bearssl
      git clone -b "${INSTALL_BEARSSL}" https://bearssl.org/git/BearSSL bearssl &&
      cd bearssl && make -j2 &&
      $SUDO mkdir -p /usr/local/include /usr/local/lib
@@ -241,14 +241,15 @@ if [ ! -z "${INSTALL_BEARSSL}" ]; then
 fi
 
 if [ ! -z "${INSTALL_LIBFIDO2}" ]; then
-    (cd ${HOME} &&
+    (cd ${HOME} && rm -rf libfido2
      git clone https://github.com/oasislinux/libfido2.git &&
      cd libfido2 && cmake -DCMAKE_INSTALL_PREFIX=/usr . &&
      make -j2 && sudo make install)
 fi
 
 if [ ! -z "${INSTALL_AWSLC}" ]; then
-    (cd ${HOME} && git clone --depth 1 --branch v1.46.1 https://github.com/aws/aws-lc.git &&
+    (cd ${HOME} && rm -rf aws-lc &&
+     git clone --depth 1 --branch v1.46.1 https://github.com/aws/aws-lc.git &&
      cd ${HOME}/aws-lc && mkdir build && cd build &&
      cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF .. && ninja &&
      mkdir -p /opt/aws-lc/lib &&

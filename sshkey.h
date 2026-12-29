@@ -1,4 +1,4 @@
-/* $OpenBSD: sshkey.h,v 1.75 2026/09/16 00:31:27 djm Exp $ */
+/* $OpenBSD: sshkey.h,v 1.80 2026/12/17 22:42:55 djm Exp $ */
 
 /*
  * Copyright (c) 2000, 2001 Markus Friedl.  All rights reserved.
@@ -78,12 +78,16 @@ enum sshkey_types {
 	KEY_RSA_CERT,
 	KEY_ECDSA_CERT,
 	KEY_ED25519_CERT,
-	KEY_ECDSA_SK,
-	KEY_ECDSA_SK_CERT,
+	KEY_ECDSA_P256_SK,
+	KEY_ECDSA_P256_SK_CERT,
 	KEY_ED25519_SK,
 	KEY_ED25519_SK_CERT,
 	KEY_MLDSA44_ED25519,
 	KEY_MLDSA44_ED25519_CERT,
+	KEY_MLDSA87_P384,
+	KEY_MLDSA87_P384_CERT,
+	KEY_ECDSA_P384_SK,
+	KEY_ECDSA_P384_SK_CERT,
 	KEY_UNSPEC
 };
 
@@ -114,7 +118,8 @@ enum sshkey_private_format {
 /* key is stored in external hardware */
 #define SSHKEY_FLAG_EXT		0x0001
 
-#define SSHKEY_CERT_MAX_PRINCIPALS	256
+#define SSHKEY_CERT_MAX_PRINCIPALS		256
+#define SSHKEY_CERT_MAX_PRINCIPAL_LENGTH	65536
 /* XXX opacify? */
 struct sshkey_cert {
 	struct sshbuf	*certblob; /* Kept around for use on wire */
@@ -137,7 +142,7 @@ struct sshkey {
 	/* KEY_RSA */
 	struct sshkey_rsa_sk	*rsa_sk;
 	struct sshkey_rsa_pk	*rsa_pk;
-	/* KEY_ECDSA and KEY_ECDSA_SK */
+	/* KEY_ECDSA, KEY_ECDSA_P256_SK and KEY_ECDSA_P384_SK */
 	int	 		 ecdsa_nid;	/* IANA curve ID */
 	struct sshkey_ecdsa_sk	*ecdsa_sk;
 	struct sshkey_ecdsa_pk	*ecdsa_pk;
@@ -147,7 +152,10 @@ struct sshkey {
 	/* KEY_MLDSA44_ED25519 */
 	u_char	*mldsa_ed25519_sk;
 	u_char	*mldsa_ed25519_pk;
-	/* KEY_ECDSA_SK and KEY_ED25519_SK */
+	/* KEY_MLDSA87_P384 */
+	u_char	*mldsa87_sk;
+	u_char	*mldsa87_pk;
+	/* KEY_ECDSA_P256_SK, KEY_ECDSA_P384_SK and KEY_ED25519_SK */
 	char	*sk_application;
 	uint8_t	sk_flags;
 	struct sshbuf *sk_key_handle;
@@ -159,6 +167,8 @@ struct sshkey {
 	size_t	shielded_len;
 	u_char	*shield_prekey;
 	size_t	shield_prekey_len;
+	/* External (PKCS#11) key tracking */
+	uint64_t provider_id;
 };
 
 #define	ED25519_SK_SZ	crypto_sign_ed25519_SECRETKEYBYTES
@@ -313,6 +323,8 @@ int	sshkey_parse_pubkey_from_private_fileblob_type(struct sshbuf *blob,
 
 int sshkey_check_rsa_length(const struct sshkey *, int);
 int	ssh_rsa_hash_id_from_keyname(const char *);
+int ssh_mldsa_composite_m_prime(uint8_t **, size_t *,
+    const char *, const uint8_t *, size_t, const uint8_t *, size_t);
 const char *ssh_rsa_hash_alg_ident(int);
 int	ssh_rsa_encode_store_sig(int, const u_char *, size_t,
 	    u_char **, size_t *);

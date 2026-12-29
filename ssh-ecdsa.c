@@ -1,4 +1,4 @@
-/* $OpenBSD: ssh-ecdsa.c,v 1.29 2026/02/14 00:18:34 jsg Exp $ */
+/* $OpenBSD: ssh-ecdsa.c,v 1.30 2026/10/30 03:22:47 djm Exp $ */
 /*
  * Copyright (c) 2000 Markus Friedl.  All rights reserved.
  * Copyright (c) 2010 Damien Miller.  All rights reserved.
@@ -105,6 +105,8 @@ ssh_ecdsa_serialize_private(const struct sshkey *key, struct sshbuf *b,
 {
 	int r;
 
+	if (key->ecdsa_sk == NULL)
+		return SSH_ERR_INVALID_ARGUMENT;
 	if (!sshkey_is_cert(key)) {
 		if ((r = ssh_ecdsa_serialize_public(key, b, opts)) != 0)
 			return r;

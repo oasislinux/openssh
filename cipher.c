@@ -1,4 +1,4 @@
-/* $OpenBSD: cipher.c,v 1.129 2026/06/19 05:26:04 djm Exp $ */
+/* $OpenBSD: cipher.c,v 1.130 2026/12/15 11:12:45 djm Exp $ */
 /*
  * Author: Tatu Ylonen <ylo@cs.hut.fi>
  * Copyright (c) 1995 Tatu Ylonen <ylo@cs.hut.fi>, Espoo, Finland

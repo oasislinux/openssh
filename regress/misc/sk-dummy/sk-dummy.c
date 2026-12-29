@@ -1,4 +1,4 @@
-/* $OpenBSD: sk-dummy.c,v 1.17 2026/09/16 00:45:03 djm Exp $ */
+/* $OpenBSD: sk-dummy.c,v 1.18 2026/12/05 23:47:47 djm Exp $ */
 /*
  * Copyright (c) 2019 Markus Friedl
  *
@@ -41,6 +41,11 @@
 #include <sha2.h>
 #endif /* WITH_BEARSSL */
 
+#ifndef WITH_BEARSSL
+#define BR_EC_secp256r1		-1
+#define BR_EC_secp384r1		-1
+#endif
+
 /* #define SK_DEBUG 1 */
 
 #if SSH_SK_VERSION_MAJOR != 0x000a0000
@@ -81,7 +86,7 @@ sk_api_version(void)
 }
 
 static int
-pack_key_ecdsa(struct sk_enroll_response *response)
+pack_key_ecdsa(int nid, struct sk_enroll_response *response)
 {
 #ifdef WITH_BEARSSL
 	br_ec_private_key sk;
@@ -96,8 +101,7 @@ pack_key_ecdsa(struct sk_enroll_response *response)
 	response->key_handle = NULL;
 	response->key_handle_len = 0;
 
-	if (br_ec_keygen(&rng, br_ec_get_default(), &sk, skbuf,
-	    BR_EC_secp256r1) == 0) {
+	if (br_ec_keygen(&rng, br_ec_get_default(), &sk, skbuf, nid) == 0) {
 		skdebug(__func__, "br_ec_keygen");
 		goto out;
 	}
@@ -226,7 +230,11 @@ sk_enroll(uint32_t alg, const uint8_t *challenge, size_t challenge_len,
 	response->flags = flags;
 	switch(alg) {
 	case SSH_SK_ECDSA:
-		if (pack_key_ecdsa(response) != 0)
+		if (pack_key_ecdsa(BR_EC_secp256r1, response) != 0)
+			goto out;
+		break;
+	case SSH_SK_ECDSA_P384:
+		if (pack_key_ecdsa(BR_EC_secp384r1, response) != 0)
 			goto out;
 		break;
 	case SSH_SK_ED25519:
@@ -277,21 +285,36 @@ dump(const char *preamble, const void *sv, size_t l)
 }
 
 static int
-sig_ecdsa(const uint8_t *message, size_t message_len,
+sig_ecdsa(uint32_t alg, const uint8_t *message, size_t message_len,
     const char *application, uint32_t counter, uint8_t flags,
     const uint8_t *key_handle, size_t key_handle_len,
     struct sk_sign_response *response)
 {
 #ifdef WITH_BEARSSL
-	int ret = -1;
-	br_sha256_context ctx;
+	int expected_nid, ret = -1;
+	br_hash_compat_context ctx;
 	br_ec_private_key sk;
+	const br_hash_class *hc;
 	uint8_t sig[132];
 	size_t siglen;
 	uint8_t	apphash[br_sha256_SIZE];
-	uint8_t	sighash[br_sha256_SIZE];
+	uint8_t	sighash[64];
+	unsigned int sighash_len = 0;
 	uint8_t countbuf[4];
 
+	switch (alg) {
+	case SSH_SK_ECDSA:
+		expected_nid = BR_EC_secp256r1;
+		hc = &br_sha256_vtable;
+		break;
+	case SSH_SK_ECDSA_P384:
+		expected_nid = BR_EC_secp384r1;
+		hc = &br_sha384_vtable;
+		break;
+	default:
+		skdebug(__func__, "unsupported key type %u", alg);
+		goto out;
+	}
 	/* Decode private key from key handle */
 	if (key_handle_len == 0) {
 		skdebug(__func__, "invalid key handle");
@@ -300,6 +323,10 @@ sig_ecdsa(const uint8_t *message, size_t message_len,
 	sk.curve = key_handle[0];
 	sk.x = (unsigned char *)key_handle + 1;
 	sk.xlen = key_handle_len - 1;
+	if (sk.curve != expected_nid) {
+		skdebug(__func__, "unexpected ECDSA curve");
+		goto out;
+	}
 	/* Expect message to be pre-hashed */
 	if (message_len != br_sha256_SIZE) {
 		skdebug(__func__, "bad message len %zu", message_len);
@@ -307,9 +334,9 @@ sig_ecdsa(const uint8_t *message, size_t message_len,
 	}
 	/* Prepare data to be signed */
 	dump("message", message, message_len);
-	br_sha256_init(&ctx);
-	br_sha256_update(&ctx, application, strlen(application));
-	br_sha256_out(&ctx, apphash);
+	br_sha256_init(&ctx.sha256);
+	br_sha256_update(&ctx.sha256, application, strlen(application));
+	br_sha256_out(&ctx.sha256, apphash);
 	dump("apphash", apphash, sizeof(apphash));
 	countbuf[0] = (counter >> 24) & 0xff;
 	countbuf[1] = (counter >> 16) & 0xff;
@@ -317,16 +344,17 @@ sig_ecdsa(const uint8_t *message, size_t message_len,
 	countbuf[3] = counter & 0xff;
 	dump("countbuf", countbuf, sizeof(countbuf));
 	dump("flags", &flags, sizeof(flags));
-	br_sha256_init(&ctx);
-	br_sha256_update(&ctx, apphash, sizeof(apphash));
-	br_sha256_update(&ctx, &flags, sizeof(flags));
-	br_sha256_update(&ctx, countbuf, sizeof(countbuf));
-	br_sha256_update(&ctx, message, message_len);
-	br_sha256_out(&ctx, sighash);
-	dump("sighash", sighash, sizeof(sighash));
+	hc->init(&ctx.vtable);
+	hc->update(&ctx.vtable, apphash, sizeof(apphash));
+	hc->update(&ctx.vtable, &flags, sizeof(flags));
+	hc->update(&ctx.vtable, countbuf, sizeof(countbuf));
+	hc->update(&ctx.vtable, message, message_len);
+	hc->out(&ctx.vtable, sighash);
+	sighash_len = (hc->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
+	dump("sighash", sighash, sighash_len);
 	/* create and encode signature */
 	if ((siglen = br_ecdsa_sign_raw_get_default()(br_ec_get_default(),
-	    &br_sha256_vtable, sighash, &sk, sig)) == 0 ||
+	    hc, sighash, &sk, sig)) == 0 ||
 	    siglen % 2 != 0) {
 		skdebug(__func__, "br_ecdsa_sign_raw failed");
 		goto out;
@@ -463,7 +491,8 @@ sk_sign(uint32_t alg, const uint8_t *data, size_t datalen,
 	response->counter = 0x12345678;
 	switch(alg) {
 	case SSH_SK_ECDSA:
-		if (sig_ecdsa(message, sizeof(message), application,
+	case SSH_SK_ECDSA_P384:
+		if (sig_ecdsa(alg, message, sizeof(message), application,
 		    response->counter, flags, key_handle, key_handle_len,
 		    response) != 0)
 			goto out;

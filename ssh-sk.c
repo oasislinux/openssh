@@ -1,4 +1,4 @@
-/* $OpenBSD: ssh-sk.c,v 1.41 2024/08/15 00:51:51 djm Exp $ */
+/* $OpenBSD: ssh-sk.c,v 1.45 2026/12/14 01:36:10 djm Exp $ */
 /*
  * Copyright (c) 2019 Google LLC
  *
@@ -21,6 +21,7 @@
 
 #ifdef ENABLE_SK
 
+#include <ctype.h>
 #include <dlfcn.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -50,14 +51,14 @@ struct sshsk_provider {
 	uint32_t (*sk_api_version)(void);
 
 	/* Enroll a U2F key (private key generation) */
-	int (*sk_enroll)(int alg, const uint8_t *challenge,
+	int (*sk_enroll)(uint32_t alg, const uint8_t *challenge,
 	    size_t challenge_len, const char *application, uint8_t flags,
 	    const char *pin, struct sk_option **opts,
 	    struct sk_enroll_response **enroll_response);
 
 	/* Sign a challenge */
-	int (*sk_sign)(int alg, const uint8_t *message, size_t message_len,
-	    const char *application,
+	int (*sk_sign)(uint32_t alg, const uint8_t *message,
+	    size_t message_len, const char *application,
 	    const uint8_t *key_handle, size_t key_handle_len,
 	    uint8_t flags, const char *pin, struct sk_option **opts,
 	    struct sk_sign_response **sign_response);
@@ -68,11 +69,11 @@ struct sshsk_provider {
 };
 
 /* Built-in version */
-int ssh_sk_enroll(int alg, const uint8_t *challenge,
+int ssh_sk_enroll(uint32_t alg, const uint8_t *challenge,
     size_t challenge_len, const char *application, uint8_t flags,
     const char *pin, struct sk_option **opts,
     struct sk_enroll_response **enroll_response);
-int ssh_sk_sign(int alg, const uint8_t *message, size_t message_len,
+int ssh_sk_sign(uint32_t alg, const uint8_t *message, size_t message_len,
     const char *application,
     const uint8_t *key_handle, size_t key_handle_len,
     uint8_t flags, const char *pin, struct sk_option **opts,
@@ -191,18 +192,32 @@ sshsk_free_sign_response(struct sk_sign_response *r)
 #ifdef WITH_BEARSSL
 /* Assemble key from response */
 static int
-sshsk_ecdsa_assemble(struct sk_enroll_response *resp, struct sshkey **keyp)
+sshsk_ecdsa_assemble(int alg, struct sk_enroll_response *resp,
+    struct sshkey **keyp)
 {
 	struct sshkey *key = NULL;
-	int r;
+	int r, type, nid;
 
 	*keyp = NULL;
-	if ((key = sshkey_new(KEY_ECDSA_SK)) == NULL) {
+	switch (alg) {
+	case SSH_SK_ECDSA:
+		type = KEY_ECDSA_P256_SK;
+		nid = BR_EC_secp256r1;
+		break;
+	case SSH_SK_ECDSA_P384:
+		type = KEY_ECDSA_P384_SK;
+		nid = BR_EC_secp384r1;
+		break;
+	default:
+		error_f("unsupported algorithm %d", alg);
+		return SSH_ERR_INVALID_ARGUMENT;
+	}
+	if ((key = sshkey_new(type)) == NULL) {
 		error_f("sshkey_new failed");
 		r = SSH_ERR_ALLOC_FAIL;
 		goto out;
 	}
-	key->ecdsa_nid = BR_EC_secp256r1;
+	key->ecdsa_nid = nid;
 	if ((key->ecdsa_pk = calloc(1, sizeof(*key->ecdsa_pk))) == NULL) {
 		error_f("allocation failed");
 		r = SSH_ERR_ALLOC_FAIL;
@@ -265,7 +280,7 @@ sshsk_ed25519_assemble(struct sk_enroll_response *resp, struct sshkey **keyp)
 }
 
 static int
-sshsk_key_from_response(int alg, const char *application, uint8_t flags,
+sshsk_key_from_response(uint32_t alg, const char *application, uint8_t flags,
     struct sk_enroll_response *resp, struct sshkey **keyp)
 {
 	struct sshkey *key = NULL;
@@ -282,7 +297,8 @@ sshsk_key_from_response(int alg, const char *application, uint8_t flags,
 	switch (alg) {
 #ifdef WITH_BEARSSL
 	case SSH_SK_ECDSA:
-		if ((r = sshsk_ecdsa_assemble(resp, &key)) != 0)
+	case SSH_SK_ECDSA_P384:
+		if ((r = sshsk_ecdsa_assemble(alg, resp, &key)) != 0)
 			goto out;
 		break;
 #endif /* WITH_BEARSSL */
@@ -291,7 +307,7 @@ sshsk_key_from_response(int alg, const char *application, uint8_t flags,
 			goto out;
 		break;
 	default:
-		error_f("unsupported algorithm %d", alg);
+		error_f("unsupported algorithm %u", alg);
 		r = SSH_ERR_INVALID_ARGUMENT;
 		goto out;
 	}
@@ -448,7 +464,7 @@ sshsk_enroll(int type, const char *provider_path, const char *device,
 	struct sk_enroll_response *resp = NULL;
 	struct sk_option **opts = NULL;
 	int r = SSH_ERR_INTERNAL_ERROR;
-	int alg;
+	uint32_t alg;
 
 	debug_f("provider \"%s\", device \"%s\", application \"%s\", "
 	    "userid \"%s\", flags 0x%02x, challenge len %zu%s",
@@ -465,8 +481,11 @@ sshsk_enroll(int type, const char *provider_path, const char *device,
 
 	switch (type) {
 #ifdef WITH_BEARSSL
-	case KEY_ECDSA_SK:
+	case KEY_ECDSA_P256_SK:
 		alg = SSH_SK_ECDSA;
+		break;
+	case KEY_ECDSA_P384_SK:
+		alg = SSH_SK_ECDSA_P384;
 		break;
 #endif /* WITH_BEARSSL */
 	case KEY_ED25519_SK:
@@ -615,7 +634,8 @@ sshsk_sign(const char *provider_path, struct sshkey *key,
 {
 	struct sshsk_provider *skp = NULL;
 	int r = SSH_ERR_INTERNAL_ERROR;
-	int type, alg;
+	int type;
+	uint32_t alg;
 	struct sk_sign_response *resp = NULL;
 	struct sshbuf *inner_sig = NULL, *sig = NULL;
 	struct sk_option **opts = NULL;
@@ -631,8 +651,11 @@ sshsk_sign(const char *provider_path, struct sshkey *key,
 	type = sshkey_type_plain(key->type);
 	switch (type) {
 #ifdef WITH_BEARSSL
-	case KEY_ECDSA_SK:
+	case KEY_ECDSA_P256_SK:
 		alg = SSH_SK_ECDSA;
+		break;
+	case KEY_ECDSA_P384_SK:
+		alg = SSH_SK_ECDSA_P384;
 		break;
 #endif /* WITH_BEARSSL */
 	case KEY_ED25519_SK:
@@ -675,7 +698,8 @@ sshsk_sign(const char *provider_path, struct sshkey *key,
 	}
 	switch (type) {
 #ifdef WITH_BEARSSL
-	case KEY_ECDSA_SK:
+	case KEY_ECDSA_P256_SK:
+	case KEY_ECDSA_P384_SK:
 		if ((r = sshsk_ecdsa_sig(resp, sig)) != 0)
 			goto out;
 		break;
@@ -757,6 +781,24 @@ sshsk_free_resident_keys(struct sshsk_resident_key **srks, size_t nsrks)
 	free(srks);
 }
 
+/*
+ * The application string of a resident key is supplied by the token, but
+ * is subsequently used as text: as the comment of the downloaded key (and
+ * so in its .pub file and in the agent), in filenames and in messages to
+ * the user. Refuse strings that contain control characters.
+ */
+static int
+resident_application_valid(const char *application)
+{
+	size_t i;
+
+	for (i = 0; application[i] != '\0'; i++) {
+		if (iscntrl((u_char)application[i]))
+			return 0;
+	}
+	return 1;
+}
+
 int
 sshsk_load_resident(const char *provider_path, const char *device,
     const char *pin, u_int flags, struct sshsk_resident_key ***srksp,
@@ -791,14 +833,22 @@ sshsk_load_resident(const char *provider_path, const char *device,
 		goto out;
 	}
 	for (i = 0; i < nrks; i++) {
-		debug3_f("rk %zu: slot %zu, alg %d, app \"%s\", uidlen %zu",
+		debug3_f("rk %zu: slot %zu, alg %u, app \"%s\", uidlen %zu",
 		    i, rks[i]->slot, rks[i]->alg, rks[i]->application,
 		    rks[i]->user_id_len);
 		/* XXX need better filter here */
 		if (strncmp(rks[i]->application, "ssh:", 4) != 0)
 			continue;
+		if (!resident_application_valid(rks[i]->application)) {
+			error("Skipping resident key with control characters "
+			    "in application string");
+			continue;
+		}
 		switch (rks[i]->alg) {
+#ifdef WITH_BEARSSL
 		case SSH_SK_ECDSA:
+		case SSH_SK_ECDSA_P384:
+#endif
 		case SSH_SK_ED25519:
 			break;
 		default:
