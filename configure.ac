@@ -119,24 +119,6 @@ AC_CHECK_DECL([PR_SET_NO_NEW_PRIVS], [have_linux_no_new_privs=1], , [
 	#include <linux/prctl.h>
 ])
 
-bearssl=yes
-openssl_bin=openssl
-AC_ARG_WITH([bearssl],
-	[  --without-bearssl       Disable use of BearSSL; use only limited internal crypto ],
-	[  if test "x$withval" = "xno" ; then
-		bearssl=no
-		openssl_bin=""
-	   fi
-	]
-)
-AC_MSG_CHECKING([whether BearSSL will be used for cryptography])
-if test "x$bearssl" = "xyes" ; then
-	AC_MSG_RESULT([yes])
-	AC_DEFINE_UNQUOTED([WITH_BEARSSL], [1], [use BearSSL for cryptography])
-else
-	AC_MSG_RESULT([no])
-fi
-
 use_stack_protector=1
 use_toolchain_hardening=1
 use_retpoline=1
@@ -1563,6 +1545,42 @@ dnl sqrt() only used in unit tests.
 AC_CHECK_FUNC([sqrt], ,
 	[AC_CHECK_LIB([m], [sqrt], [TESTLIBS="$TESTLIBS -lm"])])
 AC_SUBST([TESTLIBS])
+
+bearssl=yes
+openssl_bin=openssl
+AC_ARG_WITH([bearssl],
+	[  --without-bearssl       Disable use of BearSSL; use only limited internal crypto ],
+	[ if test "x$withval" = "xno" ; then
+		bearssl=no
+		openssl_bin=""
+	  elif test "x$withval" != "xyes"; then
+		if test -d "$withval/lib"; then
+			if test -n "${rpath_opt}"; then
+				LDFLAGS="-L${withval}/lib ${rpath_opt}${withval}/lib ${LDFLAGS}"
+			else
+				LDFLAGS="-L${withval}/lib ${LDFLAGS}"
+			fi
+		else
+			if test -n "${rpath_opt}"; then
+				LDFLAGS="-L${withval} ${rpath_opt}${withval} ${LDFLAGS}"
+			else
+				LDFLAGS="-L${withval} ${LDFLAGS}"
+			fi
+		fi
+		if test -d "$withval/include"; then
+			CPPFLAGS="-I${withval}/include ${CPPFLAGS}"
+		else
+			CPPFLAGS="-I${withval} ${CPPFLAGS}"
+		fi
+	fi ]
+)
+AC_MSG_CHECKING([whether BearSSL will be used for cryptography])
+if test "x$bearssl" = "xyes" ; then
+	AC_MSG_RESULT([yes])
+	AC_DEFINE_UNQUOTED([WITH_BEARSSL], [1], [use BearSSL for cryptography])
+else
+	AC_MSG_RESULT([no])
+fi
 
 dnl zlib defaults to enabled
 zlib=yes
