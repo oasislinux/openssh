@@ -51,7 +51,7 @@ EOD
 	fi
 
 	PACKAGES="$PACKAGES,autoconf,automake,cygwin-devel,gcc-core"
-	PACKAGES="$PACKAGES,make,zlib-devel"
+	PACKAGES="$PACKAGES,make,libcrypt-devel,zlib-devel"
 	;;
 *-darwin*)
 	PACKAGER=brew
