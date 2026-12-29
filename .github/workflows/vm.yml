@@ -34,6 +34,7 @@ jobs:
         release: ${{ matrix.target }}
         usesh: true
         prepare: |
+          timeout 600 pkg install -y bearssl || pkg install -y bearssl
           .github/install_sudo.sh
           pw useradd builder -m
           echo "builder ALL=(ALL:ALL) NOPASSWD: ALL" >>/usr/local/etc/sudoers
@@ -45,7 +46,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && chown -R builder .
     - name: configure
       shell: dragonflybsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-ssl-dir=/usr/local
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local
     - name: make clean
       shell: dragonflybsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -60,7 +61,7 @@ jobs:
 
     - name: "PAM: configure"
       shell: dragonflybsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-ssl-dir=/usr/local --with-pam
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local --with-pam
     - name: "PAM: make clean"
       shell: dragonflybsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -100,9 +101,10 @@ jobs:
           case $(uname -r) in
           12.*|13.*)
             .github/install_sudo.sh
+            .github/install_bearssl.sh v0.6 /usr/local
             ;;
           *)
-            timeout 600 pkg install -y sudo || pkg install -y sudo
+            timeout 600 pkg install -y sudo bearssl || pkg install -y sudo bearssl
             ;;
           esac
           openssl rand -base64 9 >$GITHUB_WORKSPACE/regress/password
@@ -117,7 +119,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && chown -R builder .
     - name: configure
       shell: freebsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local
     - name: make clean
       shell: freebsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -132,7 +134,7 @@ jobs:
 
     - name: "PAM: configure"
       shell: freebsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-pam --with-audit=bsm
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local --with-pam --with-audit=bsm
     - name: "PAM: make clean"
       shell: freebsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -181,7 +183,7 @@ jobs:
           case "$(uname -r)" in
           9.*) export PKG_PATH="http://archive.NetBSD.org/pub/pkgsrc-archive/packages/NetBSD/$(uname -p)/9.0_2026Q1/All" ;;
           esac
-          timeout 600 /usr/sbin/pkg_add sudo || /usr/sbin/pkg_add sudo
+          timeout 600 /usr/sbin/pkg_add sudo bearssl || /usr/sbin/pkg_add sudo bearssl
           openssl rand -base64 9 >$GITHUB_WORKSPACE/regress/password
           pw=$(tr -d '\n' <$GITHUB_WORKSPACE/regress/password | pwhash)
           /usr/sbin/useradd -m -p "${pw}" builder
@@ -194,7 +196,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && /sbin/chown -R builder .
     - name: configure
       shell: netbsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/pkg
     - name: make clean
       shell: netbsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -209,7 +211,7 @@ jobs:
 
     - name: "PAM: configure"
       shell: netbsd {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-pam
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-pam --with-bearssl=/usr/pkg
     - name: "PAM: make clean"
       shell: netbsd {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -252,10 +254,12 @@ jobs:
         usesh: true
         prepare: |
           set -x
+          timeout 900 pfexec pkg refresh || pfexec pkg refresh
+          timeout 900 pfexec pkg install git || pfexec pkg install git
           if [ ! -x $(which gcc 2>/dev/null) ]; then
-            timeout 900 pfexec pkg refresh || pfexec pkg refresh
             timeout 900 pfexec pkg install build-essential || pfexec pkg install build-essential
           fi
+          .github/install_bearssl.sh v0.6 /usr/local CC=gcc LD=gcc LDDLL=gcc TOOLS=no
           useradd -m builder
           sed -e "s/^root.*ALL$/root ALL=(ALL) NOPASSWD: ALL/" /etc/sudoers >>/tmp/sudoers
           mv /tmp/sudoers /etc/sudoers
@@ -268,7 +272,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && chown -R builder .
     - name: configure
       shell: omnios {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local
     - name: make clean
       shell: omnios {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -308,6 +312,8 @@ jobs:
         release: ${{ matrix.target }}
         usesh: true
         prepare: |
+          timeout 600 pkg_add git || pkg_add git
+          .github/install_bearssl.sh v0.6 /usr/local
           useradd -m builder
           echo "permit nopass keepenv root" >/etc/doas.conf
           echo "permit nopass keepenv builder" >>/etc/doas.conf
@@ -322,7 +328,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && chown -R builder .
     - name: configure
       shell: openbsd {0}
-      run: cd $GITHUB_WORKSPACE && doas -u builder ./configure
+      run: cd $GITHUB_WORKSPACE && doas -u builder ./configure --with-bearssl=/usr/local
     - name: make clean
       shell: openbsd {0}
       run: cd $GITHUB_WORKSPACE && doas -u builder make clean
@@ -441,10 +447,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - "11.4-gcc"
-          - "11.4-clang-19"
-        config: [default]
+        include:
+          - target: "11.4-gcc"
+            cc: gcc
+          - target: "11.4-clang-19"
+            cc: clang
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # main
@@ -457,6 +464,8 @@ jobs:
         release: ${{ matrix.target }}
         usesh: true
         prepare: |
+          command -v git >/dev/null || pkg install developer/versioning/git
+          .github/install_bearssl.sh v0.6 /usr/local CC=${{ matrix.cc }} LD=${{ matrix.cc }} LDDLL=${{ matrix.cc }} TOOLS=no
           echo Setting up user builder.
           useradd -m builder
           openssl rand -base64 9 >$GITHUB_WORKSPACE/regress/password
@@ -480,7 +489,7 @@ jobs:
       run: cd $GITHUB_WORKSPACE && chown -R builder .
     - name: configure
       shell: solaris {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local
     - name: make clean
       shell: solaris {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
@@ -495,7 +504,7 @@ jobs:
 
     - name: "PAM: configure"
       shell: solaris {0}
-      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-pam
+      run: cd $GITHUB_WORKSPACE && sudo -u builder ./configure --with-bearssl=/usr/local --with-pam
     - name: "PAM: make clean"
       shell: solaris {0}
       run: cd $GITHUB_WORKSPACE && sudo -u builder make clean
