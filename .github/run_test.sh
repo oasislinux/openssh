@@ -50,7 +50,7 @@ if [ "$1" = "dropbear-versions" ]; then
 	# Work backward from current version to last version we support.
 	for ver in main `cd /tmp/dropbear && git tag | grep -E 'DROPBEAR_' | sort -rn`; do
 		year=`echo "$ver" | cut -f2 -d_ | cut -f1 -d.`
-		if [ "$ver" != "master" ] && [ "$year" -lt "2020" ]; then
+		if [ "$ver" != "master" ] && [ "$year" -lt "2022" ]; then
 			exit 0
 		fi
 		.github/install_dropbear.sh "${ver}"

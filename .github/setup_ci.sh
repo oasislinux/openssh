@@ -51,7 +51,7 @@ EOD
 	fi
 
 	PACKAGES="$PACKAGES,autoconf,automake,cygwin-devel,gcc-core"
-	PACKAGES="$PACKAGES,make,zlib-devel"
+	PACKAGES="$PACKAGES,make,libcrypt-devel,zlib-devel"
 	;;
 *-darwin*)
 	PACKAGER=brew
@@ -232,19 +232,15 @@ if [ "${INSTALL_HARDENED_MALLOC}" = "yes" ]; then
 fi
 
 if [ ! -z "${INSTALL_BEARSSL}" ]; then
-    (cd ${HOME} && rm -rf bearssl
-     git clone -b "${INSTALL_BEARSSL}" https://bearssl.org/git/BearSSL bearssl &&
-     cd bearssl && make -j2 &&
-     $SUDO mkdir -p /usr/local/include /usr/local/lib
-     $SUDO cp build/libbearssl.a /usr/local/lib &&
-     $SUDO cp inc/*.h /usr/local/include)
+	.github/install_bearssl.sh "${INSTALL_BEARSSL}" /opt/bearssl
 fi
 
 if [ ! -z "${INSTALL_LIBFIDO2}" ]; then
     (cd ${HOME} && rm -rf libfido2
      git clone https://github.com/oasislinux/libfido2.git &&
-     cd libfido2 && cmake -DCMAKE_INSTALL_PREFIX=/usr . &&
-     make -j2 && sudo make install)
+     cd libfido2 && cmake -DCMAKE_INSTALL_PREFIX=/opt/libfido2 \
+     -DBearSSL_LIBRARY=/opt/bearssl/lib/libbearssl.a -DBearSSL_INCLUDE_DIR=/opt/bearssl/include . &&
+     make -j2 && $SUDO make install)
 fi
 
 if [ ! -z "${INSTALL_AWSLC}" ]; then
