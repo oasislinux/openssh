@@ -10,6 +10,7 @@
 #ifdef USE_MLDSA
 
 #include <sys/types.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
