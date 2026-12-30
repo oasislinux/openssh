@@ -770,7 +770,6 @@ ac_subst_files='DEPEND'
 ac_user_opts='
 enable_option_checking
 enable_largefile
-with_bearssl
 with_stackprotect
 with_hardening
 with_retpoline
@@ -787,6 +786,7 @@ with_solaris_contracts
 with_solaris_projects
 with_solaris_privs
 with_osfsia
+with_bearssl
 with_zlib
 with_zlib_version_check
 with_experimental_ldns
@@ -1478,7 +1478,6 @@ Optional Features:
 Optional Packages:
   --with-PACKAGE[=ARG]    use PACKAGE [ARG=yes]
   --without-PACKAGE       do not use PACKAGE (same as --with-PACKAGE=no)
-  --without-bearssl       Disable use of BearSSL; use only limited internal crypto
   --without-stackprotect  Don't use compiler's stack protection
   --without-hardening     Don't use toolchain hardening flags
   --without-retpoline     Enable retpoline spectre mitigation
@@ -1495,6 +1494,7 @@ Optional Packages:
   --with-solaris-projects Enable Solaris projects (experimental)
   --with-solaris-privs    Enable Solaris/Illumos privileges (experimental)
   --with-osfsia           Enable Digital Unix SIA
+  --without-bearssl       Disable use of BearSSL; use only limited internal crypto
   --with-zlib=PATH        Use zlib in PATH
   --without-zlib-version-check Disable zlib version check
   --with-experimental-ldns[=PATH] Use experimental ldns DNSSEC support (optionally in PATH)
@@ -5923,33 +5923,6 @@ ac_fn_check_decl "$LINENO" "PR_SET_NO_NEW_PRIVS" "ac_cv_have_decl_PR_SET_NO_NEW_
 if test "x$ac_cv_have_decl_PR_SET_NO_NEW_PRIVS" = xyes
 then :
   have_linux_no_new_privs=1
-fi
-
-bearssl=yes
-openssl_bin=openssl
-
-# Check whether --with-bearssl was given.
-if test ${with_bearssl+y}
-then :
-  withval=$with_bearssl;   if test "x$withval" = "xno" ; then
-		bearssl=no
-		openssl_bin=""
-	   fi
-
-
-fi
-
-{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether BearSSL will be used for cryptography" >&5
-printf %s "checking whether BearSSL will be used for cryptography... " >&6; }
-if test "x$bearssl" = "xyes" ; then
-	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
-printf "%s\n" "yes" >&6; }
-
-printf "%s\n" "#define WITH_BEARSSL 1" >>confdefs.h
-
-else
-	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
-printf "%s\n" "no" >&6; }
 fi
 
 use_stack_protector=1
@@ -14641,6 +14614,51 @@ esac
 fi
 
 
+
+bearssl=yes
+openssl_bin=openssl
+
+# Check whether --with-bearssl was given.
+if test ${with_bearssl+y}
+then :
+  withval=$with_bearssl;  if test "x$withval" = "xno" ; then
+		bearssl=no
+		openssl_bin=""
+	  elif test "x$withval" != "xyes"; then
+		if test -d "$withval/lib"; then
+			if test -n "${rpath_opt}"; then
+				LDFLAGS="-L${withval}/lib ${rpath_opt}${withval}/lib ${LDFLAGS}"
+			else
+				LDFLAGS="-L${withval}/lib ${LDFLAGS}"
+			fi
+		else
+			if test -n "${rpath_opt}"; then
+				LDFLAGS="-L${withval} ${rpath_opt}${withval} ${LDFLAGS}"
+			else
+				LDFLAGS="-L${withval} ${LDFLAGS}"
+			fi
+		fi
+		if test -d "$withval/include"; then
+			CPPFLAGS="-I${withval}/include ${CPPFLAGS}"
+		else
+			CPPFLAGS="-I${withval} ${CPPFLAGS}"
+		fi
+	fi
+
+fi
+
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether BearSSL will be used for cryptography" >&5
+printf %s "checking whether BearSSL will be used for cryptography... " >&6; }
+if test "x$bearssl" = "xyes" ; then
+	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+
+printf "%s\n" "#define WITH_BEARSSL 1" >>confdefs.h
+
+else
+	{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; }
+fi
 
 zlib=yes
 
