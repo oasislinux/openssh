@@ -28,7 +28,7 @@ TEST_SSH_UNSAFE_PERMISSIONS=1
 TEST_SSH_FAIL_FATAL=yes
 
 CONFIGFLAGS=""
-LIBCRYPTOFLAGS=""
+LIBCRYPTOFLAGS="--with-bearssl=/opt/bearssl"
 
 case "$config" in
     default|sol64|bearssl-head)
@@ -132,6 +132,7 @@ case "$config" in
 	;;
     kitchensink)
 	CONFIGFLAGS="--with-kerberos5 --with-libedit --with-pam"
+	CONFIGFLAGS="${CONFIGFLAGS} --with-bearssl=/opt/bearssl"
 	CONFIGFLAGS="${CONFIGFLAGS} --with-security-key-builtin --with-selinux"
 	CONFIGFLAGS="${CONFIGFLAGS} --with-linux-memlock-onfault"
 	CONFIGFLAGS="${CONFIGFLAGS} --with-audit=debug"
@@ -257,15 +258,6 @@ esac
 case "$config" in
     sol64*)
 	CONFIGFLAGS="--target=x86_64 --with-cflags=-m64 --with-ldflags=-m64 ${CONFIGFLAGS}"
-	;;
-esac
-
-case "$config" in
-    without-bearssl)
-	;;
-    *)
-	CPPFLAGS="-I /opt/bearssl/include ${CPPFLAGS}"
-	LDFLAGS="-L /opt/bearssl/lib ${LDFLAGS}"
 	;;
 esac
 
